@@ -1,6 +1,6 @@
 # Cudy SMS · LT400 EU V3.0
 
-Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.2.3, testée en simulation. La lecture directe reste à vérifier sur le routeur.
+Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.2.4, testée en simulation. La lecture directe reste à vérifier sur le routeur.
 
 ## Installation et mise à jour
 
@@ -16,6 +16,8 @@ Les mises à jour suivent la branche `main` selon les réglages de Tampermonkey.
 2. Vide le champ de commande, clique sur **SMS → Associer**, puis désigne le champ et le bouton d’exécution AT. Vérifie le bouton avant de confirmer.
 3. Utilise **Actualiser** ou active la lecture toutes les 60 secondes. L’onglet doit rester visible et le panneau ouvert.
 
+Si le modem a déjà confirmé le mode texte dans la zone de réponse, le script passe directement à la lecture. Il attend que les commandes redeviennent disponibles pendant 15 secondes au maximum.
+
 Le script utilise `AT+CMGF=1` puis `AT+CMGL="ALL"`. La lecture concerne la mémoire sélectionnée et peut marquer les messages comme lus. Si la réponse ne peut pas être détectée, utilise **Lire par collage** avec la réponse complète du modem.
 
 Le script conserve les sélecteurs des deux commandes de l’interface dans le stockage local du navigateur. Il ne sauvegarde pas les SMS et ne les transmet pas à GitHub. Il ne permet ni l’envoi ni la suppression.
@@ -27,7 +29,7 @@ Le script conserve les sélecteurs des deux commandes de l’interface dans le s
 // ==UserScript==
 // @name         Cudy SMS • LT400
 // @namespace    local.cudy.sms
-// @version      0.2.3
+// @version      0.2.4
 // @homepageURL  https://github.com/oreaweb/cudy-sms
 // @updateURL    https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
 // @downloadURL  https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
@@ -69,7 +71,7 @@ textarea,input[type=search]{width:100%}article{padding:12px 0;border-top:1px sol
 <details><summary>Lire par collage</summary>Exécute AT+CMGF=1 puis AT+CMGL="ALL" et colle la réponse ici.
 <textarea rows="4" placeholder="Réponse +CMGL…" autocomplete="off" spellcheck="false"></textarea><button id="paste">Afficher</button></details>
 <p><input type="search" autocomplete="off" placeholder="Chercher un numéro ou un mot"></p>
-<div id="list"></div><p><small>v0.2.3 · <a href="https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js" target="_blank" rel="noopener noreferrer">Voir la dernière version sur GitHub</a></small></p></section></aside>`;
+<div id="list"></div><p><small>v0.2.4 · <a href="https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js" target="_blank" rel="noopener noreferrer">Voir la dernière version sur GitHub</a></small></p></section></aside>`;
 const q=s=>root.querySelector(s), panel=q('section'), info=q('#info'), list=q('#list'),auto=q('#auto'),search=q('[type=search]');
 const key='cudy.sms.binding.v2',cmd='AT+CMGL="ALL"',mode='AT+CMGF=1';
 let pair, busy=false,epoch=0;
@@ -156,9 +158,25 @@ function outputs(f){
  }
  return out;
 }
+function modeConfirmed(f){
+ return [...outputs(f).values()].some(s=>/(?:^|\n)AT\+CMGF=1\s+OK$/.test(s));
+}
+async function ready(id){
+ for(let tries=0;tries<60;tries++){
+  if(id!==epoch)throw Error('Arrêt');
+  if(!pair||!valid(...pair))restore();
+  if(pair&&valid(...pair)&&!pair[1].classList?.contains('disabled')&&pair[1].getAttribute?.('aria-disabled')!=='true'){
+   if(![mode,cmd,''].includes(pair[0].value.trim()))throw Error('Une autre commande est saisie. Elle a été conservée. Vide le champ pour lire les SMS.');
+   return pair;
+  }
+  await new Promise(r=>setTimeout(r,250));
+ }
+ throw Error('Commande AT indisponible après 15 s. Vérifie que le bouton bleu est actif puis réessaie ou touche Associer.');
+}
 async function run(command,id){
- const [f,b]=pair;
- if(!valid(f,b)||![mode,cmd,''].includes(f.value.trim()))throw Error('Ouvre Commande AT et vide le champ de saisie avant de réessayer.');
+ const [f,b]=await ready(id);
+ if(id!==epoch)throw Error('Arrêt');
+ if(command===mode&&modeConfirmed(f))return 'OK';
  const prev=outputs(f);
  f.value=command;f.dispatchEvent(new Event('input',{bubbles:true}));
  if(f.value!==command||id!==epoch)throw Error('Commande interrompue.');
@@ -169,6 +187,7 @@ async function run(command,id){
   const current=outputs(f);
   for(const [node,s] of current){
    if(prev.get(node)===s)continue;
+   if(command===cmd&&s.includes(mode)&&!s.includes(cmd+'\n')&&!s.includes('+CMGL:'))continue;
    const pos=s.lastIndexOf(command+'\n'),reply=pos>=0?s.slice(pos+command.length).trim():s;
    if(/(?:^|\n)(ERROR|\+CM[ES] ERROR:.*)$/.test(reply))throw Error('Erreur du modem. Consulte la réponse dans Commande AT.');
    if(command===mode&&reply==='OK'||command===cmd&&(reply==='OK'||reply.includes('+CMGL:')))return reply;
@@ -179,9 +198,18 @@ async function run(command,id){
 }
 async function read(){
  if(busy||panel.hidden||document.hidden)return;
- if(!pair||!valid(...pair)){auto.checked=false;info.textContent='Ouvre Commande AT puis touche Associer.';return}
+ if(!pair){auto.checked=false;info.textContent='Ouvre Commande AT puis touche Associer.';return}
  const id=++epoch;busy=true;q('#read').disabled=true;info.textContent='Lecture en cours…';list.replaceChildren();
- try{await run(mode,id);const result=await run(cmd,id);if(id===epoch)show(result)}
+ try{
+  info.textContent='1/2 · Préparation du modem…';
+  await run(mode,id);
+  if(id!==epoch)return;
+  info.textContent='2/2 · Lecture des SMS…';
+  await new Promise(r=>setTimeout(r,1000));
+  if(id!==epoch)return;
+  const result=await run(cmd,id);
+  if(id===epoch)show(result);
+ }
  catch(err){if(id===epoch){auto.checked=false;info.textContent=err.message}}
  finally{if(id===epoch){busy=false;q('#read').disabled=false}}
 }
