@@ -1,6 +1,6 @@
 # Cudy SMS · LT400 EU V3.0
 
-Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.4.2, testée en simulation. La lecture directe reste à vérifier sur le routeur.
+Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.4.3, testée en simulation. La lecture directe reste à vérifier sur le routeur.
 
 ## Installation et mise à jour
 
@@ -23,6 +23,8 @@ Depuis l’accueil, **SMS** retrouve la page mémorisée et recherche l’onglet
 - La **corbeille** lance la suppression d’un seul SMS. Tu as quatre secondes pour annuler. La suppression est définitive une fois la commande transmise. Évite de changer de mémoire ou d’utiliser les commandes AT dans un autre onglet pendant l’opération.
 - Le lecteur relit l’emplacement avec `AT+CMGR` et compare l’expéditeur, la date, l’heure et le texte avant de demander `AT+CMGD=<index>`. Une réponse inattendue bloque la demande. Si le résultat est incertain, actualise avant de réessayer. Les messages collés ne peuvent pas être supprimés.
 
+Si l’interface réaffiche la dernière commande envoyée par le script, le lecteur peut poursuivre l’opération. Une autre commande saisie dans le champ bloque la suppression et reste en place pour vérification.
+
 Le script mémorise localement les sélecteurs des contrôles et le chemin de la page AT. Aucun SMS n’est enregistré dans le stockage local ni envoyé à GitHub.
 
 ## Code
@@ -31,7 +33,7 @@ Le script mémorise localement les sélecteurs des contrôles et le chemin de la
 // ==UserScript==
 // @name         Cudy SMS • LT400
 // @namespace    local.cudy.sms
-// @version      0.4.2
+// @version      0.4.3
 // @homepageURL  https://github.com/oreaweb/cudy-sms
 // @updateURL    https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
 // @downloadURL  https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
@@ -128,7 +130,7 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 <div class="setting"><strong>Connexion au Cudy</strong><p>Dans Cellulaire → Commande AT, désigne le champ puis le bouton bleu du routeur.</p><button id="bind">Associer</button></div>
 <details><summary>Lire par collage</summary><p>Exécute AT+CMGF=1 puis AT+CMGL="ALL" et colle la réponse.</p>
 <textarea rows="4" placeholder="Réponse +CMGL…" autocomplete="off" spellcheck="false"></textarea><button id="paste">Afficher</button></details>
-<small>Cudy SMS · v0.4.2 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
+<small>Cudy SMS · v0.4.3 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
 </div></main></section></aside>`;
 const q=s=>root.querySelector(s), panel=q('section'), info=q('#info'), list=q('#list'),auto=q('#auto'),search=q('[type=search]');
 const key='cudy.sms.binding.v2',cmd='AT+CMGL="ALL"',mode='AT+CMGF=1';
@@ -387,12 +389,18 @@ function outputs(f){
 function modeConfirmed(f){
  return [...outputs(f).values()].some(s=>/(?:^|\n)AT\+CMGF=1\s+OK$/.test(s));
 }
+// The router may restore the last submitted value after the input is cleared.
+const submitted=new WeakMap();
+function available(f){
+ const value=f.value.trim();
+ return value===''||value===mode||value===cmd||submitted.get(f)===value;
+}
 async function ready(id){
  for(let tries=0;tries<60;tries++){
   if(id!==epoch)throw Error('Arrêt');
   if(!pair||!valid(...pair))restore();
   if(pair&&valid(...pair)&&!pair[1].classList?.contains('disabled')&&pair[1].getAttribute?.('aria-disabled')!=='true'){
-   if(![mode,cmd,''].includes(pair[0].value.trim()))throw Error('Une autre commande est saisie. Elle a été conservée. Vide le champ pour lire les SMS.');
+   if(!available(pair[0]))throw Error('Commande AT non reconnue. Ferme Mes SMS, vérifie le champ Commande et vide-le avant de réessayer.');
    return pair;
   }
   await new Promise(r=>setTimeout(r,250));
@@ -404,12 +412,14 @@ async function run(command,id,checkedPair){
  const erase=command.startsWith('AT+CMGD=');
  const [f,b]=await ready(id);
  if(id!==epoch)throw Error('Arrêt');
+ if(!available(f))throw Error('Le champ AT a changé. Vérifie son contenu.');
  if(command===mode&&modeConfirmed(f))return 'OK';
- if(erase&&(!special||!deleting||!checkedPair||checkedPair!==pair||document.hidden||panel.hidden))throw Error('Vérification interrompue.');
+ if(erase&&(!special||!deleting||!checkedPair||checkedPair[0]!==f||checkedPair[1]!==b||document.hidden||panel.hidden))throw Error('Vérification interrompue.');
  const prev=outputs(f);
  try{
  f.value=command;f.dispatchEvent(new Event('input',{bubbles:true}));
  if(f.value!==command||id!==epoch)throw Error('Commande interrompue.');
+ submitted.set(f,command);
  if(erase){issued=true;q('#undo').hidden=true;info.textContent='Suppression en cours…'}
  b.click();
  for(let i=0;i<50;i++){
@@ -431,7 +441,10 @@ async function run(command,id,checkedPair){
 }
 let deleting=false, issued=false;
 function clearCommand(f,c){
- if(f.value.trim()===c){f.value='';f.dispatchEvent(new Event('input',{bubbles:true}))}
+ if(f.value.trim()!==c)return;
+ f.value='';f.dispatchEvent(new Event('input',{bubbles:true}));
+ // Never leave a deletion command in the input if the UI immediately restores it.
+ if(f.value.trim()===c)f.value='';
 }
 function sameMessage(x,reply){
  const body=reply.replace(/\r/g,'').trim().replace(/\n\s*OK$/,'').trim();
@@ -454,13 +467,19 @@ async function removeOne(x){
   }
   info.textContent='Vérification du SMS…';
   const check='AT+CMGR='+x.index;
+  // A prior interrupted check can leave an identical response on screen.
+  if(pair&&[...outputs(pair[0]).values()].some(s=>s.startsWith(check+'\n'))){
+   await run(mode,id);
+   await sleep(1000);
+   if(id!==epoch||document.hidden||panel.hidden)return;
+  }
   const verified=await run(check,id);
   if(id!==epoch)return;
   if(!sameMessage(x,verified))throw Error('SMS différent ou introuvable. Actualise la liste.');
   const checkedPair=pair;
   await sleep(1000);
   if(id!==epoch||document.hidden||panel.hidden)return;
-  if(pair!==checkedPair)throw Error('Association modifiée.');
+  if(pair[0]!==checkedPair[0]||pair[1]!==checkedPair[1])throw Error('Association modifiée.');
   await run('AT+CMGD='+x.index,id,checkedPair);
   refresh=true;
  }catch(err){
