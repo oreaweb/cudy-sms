@@ -1,6 +1,6 @@
 # Cudy SMS · LT400 EU V3.0
 
-Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.5.1, testée en simulation. La lecture directe reste à vérifier sur le routeur.
+Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.5.2, testée en simulation. La lecture directe reste à vérifier sur le routeur.
 
 ## Installation et mise à jour
 
@@ -39,13 +39,19 @@ Le script utilise le formulaire SMS local du Cudy. Certains firmwares demandent 
 
 Dans **SMS → Réglages → Tester sans envoyer**, le script ouvre le formulaire local en lecture seule et interroge le modem avec `AT+CSMS?`. La capacité annoncée par le modem ne garantit pas la livraison. Le rapport résume la dernière tentative effectuée depuis le chargement de la page, sans reprendre le numéro, le message ou les identifiants. Il ne consulte pas l’historique des envois et ne relance aucun SMS.
 
+## Test manuel de l’invite AT
+
+Ferme la messagerie et n’utilise qu’un onglet du routeur. Dans Commande AT, active le mode texte avec `AT+CMGF=1`. Une fois la réponse OK reçue, saisis `AT+CMGS="<numéro international>"` avec le numéro de ton choix et utilise le bouton bleu. Après une nouvelle invite `>`, le bouton **Préparer « test » + Ctrl+Z** remplit le champ supérieur. Il ne valide rien. Vérifie le destinataire et touche une seule fois **Commande AT** pour tenter l’envoi. Facturation possible.
+
+La présence de l’invite ne garantit pas que le routeur accepte une deuxième saisie dans la même session. Attends la réponse avant toute autre commande. En l’absence de confirmation, vérifie la réception avant tout nouvel essai. Masquer le panneau ne ferme pas la session du modem.
+
 ## Code
 
 ```javascript
 // ==UserScript==
 // @name         Cudy SMS • LT400
 // @namespace    local.cudy.sms
-// @version      0.5.1
+// @version      0.5.2
 // @homepageURL  https://github.com/oreaweb/cudy-sms
 // @updateURL    https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
 // @downloadURL  https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
@@ -127,10 +133,13 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 #draft{margin:0;resize:vertical}#send,#write{background:#006bca;color:white}
 #delivery{font-weight:600;overflow-wrap:anywhere}.reply{margin-top:12px;color:#075992}
 #write{margin:0 0 12px;min-width:140px}
+#trial{position:fixed;z-index:2147483647;bottom:calc(82px + env(safe-area-inset-bottom));right:12px;width:min(365px,94vw);padding:14px;background:#123d68;color:white;border-radius:16px;box-shadow:0 6px 24px #1235}
+#trial button{color:#123d68;margin:8px 4px 0 0}
 </style>
 <aside>
 <button id="open">${icon('mail')} SMS</button>
 <div id="hint" hidden><span></span><button id="cancel">Annuler</button></div>
+<div id="trial" hidden><div id="trialText" role="status"></div><button id="prepare">Préparer « test » + Ctrl+Z</button><button id="dismissTest">Masquer</button></div>
 <section hidden role="dialog" aria-label="Messagerie SMS">
 <main>
 <header><h2>Mes SMS</h2>
@@ -149,7 +158,7 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 <div class="setting"><strong>Connexion au Cudy</strong><p>Dans Cellulaire → Commande AT, désigne le champ puis le bouton bleu du routeur.</p><button id="bind">Associer</button></div>
 <details><summary>Lire par collage</summary><p>Exécute AT+CMGF=1 puis AT+CMGL="ALL" et colle la réponse.</p>
 <textarea rows="4" placeholder="Réponse +CMGL…" autocomplete="off" spellcheck="false"></textarea><button id="paste">Afficher</button></details>
-<small>Cudy SMS · v0.5.1 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
+<small>Cudy SMS · v0.5.2 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
 </div>
 <div id="compose" hidden><div class="setting">
 <label for="recipient">Destinataire</label>
@@ -763,6 +772,65 @@ q('#read').onclick=()=>{settings(false);read()};
 panel.onkeydown=e=>{if(e.key==='Escape')q('#close').click()};
 search.oninput=filter;
 q('#paste').onclick=()=>{if(deleting)return;stop();resetList();show(q('textarea').value)};
+// Manual CMGS test. No click on the router's button, no automatic submission.
+function cmgsTarget(value){
+ const match=value.trim().match(/^AT\+CMGS="(\+[1-9]\d{7,14}|0[67]\d{8})"$/i);
+ return match?.[1]||'';
+}
+function hasPrompt(field,command){
+ return [...document.querySelectorAll('textarea,pre,code,output,[readonly],td,div,span,p')].some(node=>{
+  if(node===field||!node.offsetWidth||node.contains(host)||node.contains(field)||node.querySelector('div,pre,textarea,button,table'))return false;
+  const text=(node.value||node.innerText||'').replace(/\r/g,'').trim();
+  return text.startsWith(command)&&/^\s*>\s*$/.test(text.slice(command.length));
+ });
+}
+let manualTest=null;
+function hideTest(){
+ manualTest=null;q('#trial').hidden=true;q('#open').hidden=false;
+}
+function watchTest(e){
+ if(!e.isTrusted||busy||sending||deleting||jumping||!panel.hidden||!q('#hint').hidden||e.composedPath().includes(host))return;
+ const button=e.target.closest(buttonSel);
+ if(!button||!/^commande AT$|^AT Command$/i.test(label(button)))return;
+ if(manualTest)hideTest();
+ const fields=[...document.querySelectorAll(fieldSel)].filter(f=>valid(f,button)&&cmgsTarget(f.value));
+ if(fields.length!==1)return;
+ const field=fields[0],command=field.value.trim();
+ if(hasPrompt(field,command))return;
+ const test={command,button,until:Date.now()+45000};
+ manualTest=test;
+ async function waitForPrompt(){
+  for(let i=0;i<80&&manualTest===test;i++){
+   await sleep(200);
+   if(manualTest!==test||!panel.hidden)return;
+   if(hasPrompt(field,command)){
+    q('#open').hidden=true;q('#trial').hidden=false;
+    q('#prepare').hidden=false;
+    q('#trialText').textContent='Invite reçue pour '+cmgsTarget(command)+'.';
+    return;
+   }
+  }
+  if(manualTest===test)hideTest();
+ }
+ waitForPrompt();
+ setTimeout(()=>{if(manualTest===test)hideTest()},45000);
+}
+function prepareTest(e){
+ const test=manualTest;
+ if(!e.isTrusted||!test||!panel.hidden||document.hidden||Date.now()>test.until)return;
+ const fields=[...document.querySelectorAll(fieldSel)].filter(f=>f.offsetWidth&&!f.disabled&&!f.readOnly&&f.value.trim()===test.command);
+ if(fields.length!==1||!hasPrompt(fields[0],test.command)){
+  q('#trialText').textContent='Invite ou champ modifié. Aucun texte préparé.';return;
+ }
+ const f=fields[0],payload='test'+String.fromCharCode(26);
+ f.value=payload;f.dispatchEvent(new Event('input',{bubbles:true}));
+ q('#prepare').hidden=true;
+ q('#trialText').textContent=f.value===payload?'Texte prêt. Pour envoyer, touche une fois le bouton bleu Commande AT.':'Caractère final refusé. Ne valide pas.';
+}
+q('#prepare').onclick=prepareTest;
+q('#dismissTest').onclick=hideTest;
+window.addEventListener?.('click',watchTest,true);
+
 resumeJump();
 
 })();
