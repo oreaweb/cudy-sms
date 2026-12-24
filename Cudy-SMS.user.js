@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cudy SMS • LT400
 // @namespace    local.cudy.sms
-// @version      0.4.4
+// @version      0.4.5
 // @homepageURL  https://github.com/oreaweb/cudy-sms
 // @updateURL    https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
 // @downloadURL  https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
@@ -98,7 +98,7 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 <div class="setting"><strong>Connexion au Cudy</strong><p>Dans Cellulaire → Commande AT, désigne le champ puis le bouton bleu du routeur.</p><button id="bind">Associer</button></div>
 <details><summary>Lire par collage</summary><p>Exécute AT+CMGF=1 puis AT+CMGL="ALL" et colle la réponse.</p>
 <textarea rows="4" placeholder="Réponse +CMGL…" autocomplete="off" spellcheck="false"></textarea><button id="paste">Afficher</button></details>
-<small>Cudy SMS · v0.4.4 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
+<small>Cudy SMS · v0.4.5 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
 </div></main></section></aside>`;
 const q=s=>root.querySelector(s), panel=q('section'), info=q('#info'), list=q('#list'),auto=q('#auto'),search=q('[type=search]');
 const key='cudy.sms.binding.v2',cmd='AT+CMGL="ALL"',mode='AT+CMGF=1';
@@ -362,8 +362,12 @@ function modeConfirmed(f){
 const submitted=new WeakMap(),edited=new WeakSet();
 function noticeEdit(e){
  const f=e.target;
- if(!e.isTrusted||!f||(!submitted.has(f)&&pair?.[0]!==f))return;
- submitted.delete(f);
+ if(!e.isTrusted||!f||typeof f.value!=='string')return;
+ if(!submitted.has(f)&&pair?.[0]!==f){
+  if(!deleting||!f.matches?.(fieldSel))return;
+  // A new input can receive a keystroke before restore() reacquires it.
+ }
+ editSerial++;submitted.delete(f);
  if(f.value.trim())edited.add(f);else edited.delete(f);
 }
 window.addEventListener?.('input',noticeEdit,true);
@@ -384,30 +388,50 @@ function inputError(command,f){
  const kind=edited.has(f)?'saisie manuelle':/^AT\+CMGL/i.test(f.value.trim())?'liste':/^AT\+CMGR/i.test(f.value.trim())?'lecture':/^AT\+CMGD/i.test(f.value.trim())?'suppression':'autre valeur';
  return Error('Champ AT occupé ('+stage+' · '+kind+'). Saisie conservée. Vide le champ Commande puis actualise.');
 }
-async function ready(id,command){
+// The AT form can be rebuilt after a response. Bind the handoff to the
+// verified message and this action rather than to the lifetime of a DOM node.
+let editSerial=0;
+function matchesCheck(value,check){
+ const normalized=normalAT(value).replace(/(?:\\R|\\N|\\0|\x00)+$/g,'');
+ return normalized===check;
+}
+function canProceed(f,command,proof,id){
+ if(!proof)return available(f);
+ if(id!==proof.id||editSerial!==proof.serial||edited.has(f)||
+    command!=='AT+CMGD='+proof.sms.index||!deleting||issued)return false;
+ const value=f.value.trim();
+ if(value&&!matchesCheck(value,proof.check))return false;
+ // Recheck the echoed command and its response after the router has settled.
+ return [...outputs(f).values()].some(text=>text.startsWith(proof.check+'\n')&&
+   text.slice(proof.check.length).trim()===proof.reply&&sameMessage(proof.sms,proof.reply));
+}
+async function ready(id,command,proof){
  for(let tries=0;tries<60;tries++){
   if(id!==epoch)throw Error('Arrêt');
   if(!pair||!valid(...pair))restore();
   if(pair&&valid(...pair)&&!pair[1].classList?.contains('disabled')&&pair[1].getAttribute?.('aria-disabled')!=='true'){
-   if(!available(pair[0]))throw inputError(command,pair[0]);
+   if(!canProceed(pair[0],command,proof,id)){
+    if(proof&&matchesCheck(pair[0].value,proof.check)&&!edited.has(pair[0]))throw Error('D2 · La réponse du modem a changé. Actualise les SMS.');
+    throw inputError(command,pair[0]);
+   }
    return pair;
   }
   await new Promise(r=>setTimeout(r,250));
  }
  throw Error('Commande AT indisponible après 15 s. Vérifie que le bouton bleu est actif puis réessaie ou touche Associer.');
 }
-async function run(command,id,checkedPair){
+async function run(command,id,proof){
  const special=/^AT\+CMG[RD]=\d+$/.test(command);
  const erase=command.startsWith('AT+CMGD=');
- const [f,b]=await ready(id,command);
+ const [f,b]=await ready(id,command,proof);
  if(id!==epoch)throw Error('Arrêt');
- if(!available(f))throw inputError(command,f);
+ if(!canProceed(f,command,proof,id))throw inputError(command,f);
  if(command===mode&&modeConfirmed(f))return 'OK';
- if(erase&&(!special||!deleting||!checkedPair||checkedPair[0]!==f||checkedPair[1]!==b||document.hidden||panel.hidden))throw Error('Vérification interrompue.');
+ if(erase&&(!special||!deleting||!proof||issued||document.hidden||panel.hidden))throw Error('Vérification interrompue.');
  const prev=outputs(f);
  try{
  f.value=command;f.dispatchEvent(new Event('input',{bubbles:true}));
- if(f.value!==command||id!==epoch)throw Error('Commande interrompue.');
+ if(f.value!==command||id!==epoch||(erase&&proof.serial!==editSerial))throw Error('Commande interrompue.');
  edited.delete(f);
  const own={command,echo:command};
  submitted.set(f,own);
@@ -437,7 +461,7 @@ async function run(command,id,checkedPair){
   for(const node of prev.keys())if(!current.has(node))prev.delete(node);
  }
  throw Error('Aucune nouvelle réponse identifiable. Vérifie le résultat AT ou utilise la lecture par collage.');
- }finally{if(special)clearCommand(f,command)}
+ }finally{if(erase)clearCommand(f,command)}
 }
 let deleting=false, issued=false;
 function clearCommand(f,c){
@@ -473,14 +497,19 @@ async function removeOne(x){
    await sleep(1000);
    if(id!==epoch||document.hidden||panel.hidden)return;
   }
+  const serial=editSerial;
   const verified=await run(check,id);
   if(id!==epoch)return;
   if(!sameMessage(x,verified))throw Error('SMS différent ou introuvable. Actualise la liste.');
-  const checkedPair=pair;
+  const proof={id,serial,check,reply:verified,sms:x};
   await sleep(1000);
   if(id!==epoch||document.hidden||panel.hidden)return;
-  if(pair[0]!==checkedPair[0]||pair[1]!==checkedPair[1])throw Error('Association modifiée.');
-  await run('AT+CMGD='+x.index,id,checkedPair);
+
+  await run('AT+CMGD='+x.index,id,proof);
+  if(pair&&!valid(...pair))restore();
+  if(pair&&editSerial===serial&&matchesCheck(pair[0].value,'AT+CMGD='+x.index)&&!edited.has(pair[0])){
+   pair[0].value='';
+  }
   refresh=true;
  }catch(err){
   if(id===epoch){auto.checked=false;clearInterval(refreshTimer);info.textContent=issued?'Suppression non confirmée. Actualise avant de réessayer.':'Aucune suppression. '+err.message;}
