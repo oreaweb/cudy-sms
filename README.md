@@ -1,6 +1,6 @@
 # Cudy SMS · LT400 EU V3.0
 
-Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.4.3, testée en simulation. La lecture directe reste à vérifier sur le routeur.
+Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.4.4, testée en simulation. La lecture directe reste à vérifier sur le routeur.
 
 ## Installation et mise à jour
 
@@ -25,6 +25,8 @@ Depuis l’accueil, **SMS** retrouve la page mémorisée et recherche l’onglet
 
 Si l’interface réaffiche la dernière commande envoyée par le script, le lecteur peut poursuivre l’opération. Une autre commande saisie dans le champ bloque la suppression et reste en place pour vérification.
 
+En cas de champ occupé, D1 indique un arrêt avant la relecture du SMS et D2 un arrêt avant l’ordre de suppression. La lecture automatique est alors suspendue pour laisser le diagnostic visible. Les saisies manuelles sont préservées.
+
 Le script mémorise localement les sélecteurs des contrôles et le chemin de la page AT. Aucun SMS n’est enregistré dans le stockage local ni envoyé à GitHub.
 
 ## Code
@@ -33,7 +35,7 @@ Le script mémorise localement les sélecteurs des contrôles et le chemin de la
 // ==UserScript==
 // @name         Cudy SMS • LT400
 // @namespace    local.cudy.sms
-// @version      0.4.3
+// @version      0.4.4
 // @homepageURL  https://github.com/oreaweb/cudy-sms
 // @updateURL    https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
 // @downloadURL  https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
@@ -130,7 +132,7 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 <div class="setting"><strong>Connexion au Cudy</strong><p>Dans Cellulaire → Commande AT, désigne le champ puis le bouton bleu du routeur.</p><button id="bind">Associer</button></div>
 <details><summary>Lire par collage</summary><p>Exécute AT+CMGF=1 puis AT+CMGL="ALL" et colle la réponse.</p>
 <textarea rows="4" placeholder="Réponse +CMGL…" autocomplete="off" spellcheck="false"></textarea><button id="paste">Afficher</button></details>
-<small>Cudy SMS · v0.4.3 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
+<small>Cudy SMS · v0.4.4 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
 </div></main></section></aside>`;
 const q=s=>root.querySelector(s), panel=q('section'), info=q('#info'), list=q('#list'),auto=q('#auto'),search=q('[type=search]');
 const key='cudy.sms.binding.v2',cmd='AT+CMGL="ALL"',mode='AT+CMGF=1';
@@ -389,18 +391,39 @@ function outputs(f){
 function modeConfirmed(f){
  return [...outputs(f).values()].some(s=>/(?:^|\n)AT\+CMGF=1\s+OK$/.test(s));
 }
-// The router may restore the last submitted value after the input is cleared.
-const submitted=new WeakMap();
-function available(f){
- const value=f.value.trim();
- return value===''||value===mode||value===cmd||submitted.get(f)===value;
+// Some firmware versions rewrite the input while rendering a response.
+// Only reuse values observed in our own transaction, never a manual edit.
+const submitted=new WeakMap(),edited=new WeakSet();
+function noticeEdit(e){
+ const f=e.target;
+ if(!e.isTrusted||!f||(!submitted.has(f)&&pair?.[0]!==f))return;
+ submitted.delete(f);
+ if(f.value.trim())edited.add(f);else edited.delete(f);
 }
-async function ready(id){
+window.addEventListener?.('input',noticeEdit,true);
+function normalAT(value){
+ return value.trim().replace(/&(?:quot|#34|#x22);|%22|[“”]/gi,'"')
+  .replace(/\\+"/g,'"').replace(/[\s\u200b-\u200f\ufeff]/g,'').toUpperCase();
+}
+function available(f){
+ const value=f.value.trim(),last=submitted.get(f);
+ if(!value)return true;
+ if(edited.has(f))return false;
+ if(value===mode||value===cmd)return true;
+ if(!last)return false;
+ return value===last.echo||normalAT(value)===normalAT(last.command);
+}
+function inputError(command,f){
+ const stage=command.startsWith('AT+CMGD=')?'D2':command.startsWith('AT+CMGR=')?'D1':'L';
+ const kind=edited.has(f)?'saisie manuelle':/^AT\+CMGL/i.test(f.value.trim())?'liste':/^AT\+CMGR/i.test(f.value.trim())?'lecture':/^AT\+CMGD/i.test(f.value.trim())?'suppression':'autre valeur';
+ return Error('Champ AT occupé ('+stage+' · '+kind+'). Saisie conservée. Vide le champ Commande puis actualise.');
+}
+async function ready(id,command){
  for(let tries=0;tries<60;tries++){
   if(id!==epoch)throw Error('Arrêt');
   if(!pair||!valid(...pair))restore();
   if(pair&&valid(...pair)&&!pair[1].classList?.contains('disabled')&&pair[1].getAttribute?.('aria-disabled')!=='true'){
-   if(!available(pair[0]))throw Error('Commande AT non reconnue. Ferme Mes SMS, vérifie le champ Commande et vide-le avant de réessayer.');
+   if(!available(pair[0]))throw inputError(command,pair[0]);
    return pair;
   }
   await new Promise(r=>setTimeout(r,250));
@@ -410,16 +433,27 @@ async function ready(id){
 async function run(command,id,checkedPair){
  const special=/^AT\+CMG[RD]=\d+$/.test(command);
  const erase=command.startsWith('AT+CMGD=');
- const [f,b]=await ready(id);
+ const [f,b]=await ready(id,command);
  if(id!==epoch)throw Error('Arrêt');
- if(!available(f))throw Error('Le champ AT a changé. Vérifie son contenu.');
+ if(!available(f))throw inputError(command,f);
  if(command===mode&&modeConfirmed(f))return 'OK';
  if(erase&&(!special||!deleting||!checkedPair||checkedPair[0]!==f||checkedPair[1]!==b||document.hidden||panel.hidden))throw Error('Vérification interrompue.');
  const prev=outputs(f);
  try{
  f.value=command;f.dispatchEvent(new Event('input',{bubbles:true}));
  if(f.value!==command||id!==epoch)throw Error('Commande interrompue.');
- submitted.set(f,command);
+ edited.delete(f);
+ const own={command,echo:command};
+ submitted.set(f,own);
+ function completed(reply){
+  // Record the exact output-side value only after a matching, successful reply.
+  const value=f.value.trim();
+  if(submitted.get(f)===own&&!edited.has(f)&&value&&
+     (!/^AT[+&]/i.test(value)||normalAT(value).startsWith(command.split('=')[0]+'='))){
+    own.echo=value;
+  }
+  return reply;
+ }
  if(erase){issued=true;q('#undo').hidden=true;info.textContent='Suppression en cours…'}
  b.click();
  for(let i=0;i<50;i++){
@@ -431,8 +465,8 @@ async function run(command,id,checkedPair){
    if(command===cmd&&s.includes(mode)&&!s.includes(cmd+'\n')&&!s.includes('+CMGL:'))continue;
    const pos=s.lastIndexOf(command+'\n'),reply=pos>=0?s.slice(pos+command.length).trim():s;
    if(/(?:^|\n)(ERROR|\+CM[ES] ERROR:.*)$/.test(reply))throw Error('Erreur du modem. Consulte la réponse dans Commande AT.');
-   if(special&&s.startsWith(command+'\n')&&(erase?reply==='OK':reply.startsWith('+CMGR:')))return reply;
-   if(command===mode&&reply==='OK'||command===cmd&&(reply==='OK'||reply.includes('+CMGL:')))return reply;
+   if(special&&s.startsWith(command+'\n')&&(erase?reply==='OK':reply.startsWith('+CMGR:')))return completed(reply);
+   if(command===mode&&reply==='OK'||command===cmd&&(reply==='OK'||reply.includes('+CMGL:')))return completed(reply);
   }
   for(const node of prev.keys())if(!current.has(node))prev.delete(node);
  }
@@ -441,10 +475,10 @@ async function run(command,id,checkedPair){
 }
 let deleting=false, issued=false;
 function clearCommand(f,c){
- if(f.value.trim()!==c)return;
+ if(edited.has(f)||!available(f)||submitted.get(f)?.command!==c)return;
  f.value='';f.dispatchEvent(new Event('input',{bubbles:true}));
  // Never leave a deletion command in the input if the UI immediately restores it.
- if(f.value.trim()===c)f.value='';
+ if(available(f)&&!edited.has(f))f.value='';
 }
 function sameMessage(x,reply){
  const body=reply.replace(/\r/g,'').trim().replace(/\n\s*OK$/,'').trim();
@@ -483,7 +517,7 @@ async function removeOne(x){
   await run('AT+CMGD='+x.index,id,checkedPair);
   refresh=true;
  }catch(err){
-  if(id===epoch)info.textContent=issued?'Suppression non confirmée. Actualise avant de réessayer.':'Aucune suppression. '+err.message;
+  if(id===epoch){auto.checked=false;clearInterval(refreshTimer);info.textContent=issued?'Suppression non confirmée. Actualise avant de réessayer.':'Aucune suppression. '+err.message;}
  }finally{
   undo.hidden=true;deleting=false;issued=false;readBtn.disabled=q('#prefs').disabled=false;
   busy=false;
