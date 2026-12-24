@@ -1,14 +1,15 @@
 # Cudy SMS · LT400 EU V3.0
 
-Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.2.1, testée en simulation. La lecture directe reste à vérifier sur le routeur.
+Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.2.2, testée en simulation. La lecture directe reste à vérifier sur le routeur.
 
 ## Installation et mise à jour
 
-1. Dans le profil Edge où Tampermonkey est actif, connecte-toi au compte GitHub ayant accès au dépôt.
-2. [Installer ou mettre à jour Cudy SMS](https://github.com/oreaweb/cudy-sms/raw/refs/heads/main/Cudy-SMS.user.js). Vérifie le nom et la version dans Tampermonkey avant de confirmer. Si tu as déjà installé la 0.2.0, fais cette opération une fois pour récupérer les liens de mise à jour.
-3. Si Edge affiche le code ou télécharge le fichier, ouvre [le script](./Cudy-SMS.user.js) et copie le contenu brut. Dans le tableau de bord Tampermonkey, remplace le contenu du script existant ou crée un nouveau script, puis enregistre. Garde une seule copie active.
+1. Connecte-toi au dépôt privé dans Edge et ouvre [le code de Cudy SMS](https://github.com/oreaweb/cudy-sms/blob/main/Cudy-SMS.user.js?plain=1).
+2. Utilise le bouton **Copy raw file** (deux carrés superposés) dans la barre du fichier GitHub. Évite le bouton **Raw**, qui peut déclencher une erreur 404 lors du téléchargement par Tampermonkey.
+3. Dans Tampermonkey, ouvre le tableau de bord puis le script Cudy SMS ou, pour une première installation, crée un script avec **+**. Remplace tout le contenu de l’éditeur par le code copié et enregistre avec **Ctrl + S**.
+4. Actualise la page du routeur. Vérifie la version indiquée en bas du panneau SMS.
 
-Les champs `@updateURL` et `@downloadURL` suivent la branche `main`. Les vérifications automatiques dépendent de l’accès de l’extension au dépôt privé. Si une vérification échoue, utilise le lien ci-dessus dans ta session GitHub. Ne colle aucun jeton dans le script. Pour une nouvelle version, incrémente `@version` en conservant le nom et le namespace.
+La mise à jour est manuelle. Le lien en bas du panneau ouvre la version de la branche `main` dans Edge. Compare le champ `@version` à la version installée et répète les étapes 2 à 4 si nécessaire. Aucun jeton GitHub n’est requis dans le script.
 
 ## Lecture
 
