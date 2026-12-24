@@ -1,6 +1,6 @@
 # Cudy SMS · LT400 EU V3.0
 
-Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.5.0, testée en simulation. La lecture directe reste à vérifier sur le routeur.
+Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.5.1, testée en simulation. La lecture directe reste à vérifier sur le routeur.
 
 ## Installation et mise à jour
 
@@ -35,13 +35,17 @@ Choisis **Nouveau SMS** ou **Répondre** sur un SMS provenant d’un numéro com
 
 Le script utilise le formulaire SMS local du Cudy. Certains firmwares demandent une seconde étape via `sendsms`. Le script traite une redirection explicite sans relancer automatiquement une demande incertaine. Le routeur peut conserver le numéro et le contenu dans sa boîte d’envoi ou ses journaux. Le succès annoncé par le routeur ne garantit pas la livraison. Vérifie la réception sur le téléphone avant tout nouvel essai. La compatibilité avec le LT400 EU 3.0 reste à confirmer.
 
+## Diagnostic d’envoi
+
+Dans **SMS → Réglages → Tester sans envoyer**, le script ouvre le formulaire local en lecture seule et interroge le modem avec `AT+CSMS?`. La capacité annoncée par le modem ne garantit pas la livraison. Le rapport résume la dernière tentative effectuée depuis le chargement de la page, sans reprendre le numéro, le message ou les identifiants. Il ne consulte pas l’historique des envois et ne relance aucun SMS.
+
 ## Code
 
 ```javascript
 // ==UserScript==
 // @name         Cudy SMS • LT400
 // @namespace    local.cudy.sms
-// @version      0.5.0
+// @version      0.5.1
 // @homepageURL  https://github.com/oreaweb/cudy-sms
 // @updateURL    https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
 // @downloadURL  https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
@@ -141,10 +145,11 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 <div class="setting"><strong>Réglages de lecture</strong>
 <label><input type="checkbox" id="auto" checked>Actualiser toutes les 60 s</label>
 <small>Quand le panneau est ouvert et l’onglet visible. La lecture peut marquer les SMS comme lus. Seule la mémoire sélectionnée sur le modem est consultée.</small></div>
+<div class="setting"><strong>Diagnostic d’envoi</strong><p>Lit les capacités du modem et le formulaire du routeur, sans envoyer de SMS.</p><button id="diagnose">Tester sans envoyer</button><p id="report" style="white-space:pre-line" role="status"></p></div>
 <div class="setting"><strong>Connexion au Cudy</strong><p>Dans Cellulaire → Commande AT, désigne le champ puis le bouton bleu du routeur.</p><button id="bind">Associer</button></div>
 <details><summary>Lire par collage</summary><p>Exécute AT+CMGF=1 puis AT+CMGL="ALL" et colle la réponse.</p>
 <textarea rows="4" placeholder="Réponse +CMGL…" autocomplete="off" spellcheck="false"></textarea><button id="paste">Afficher</button></details>
-<small>Cudy SMS · v0.5.0 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
+<small>Cudy SMS · v0.5.1 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
 </div>
 <div id="compose" hidden><div class="setting">
 <label for="recipient">Destinataire</label>
@@ -287,7 +292,7 @@ auto.onchange=()=>{
 };
 function stop(){
  clearInterval(refreshTimer);
- epoch++;busy=false;auto.checked=false;q('#write').disabled=q('#read').disabled=false;
+ epoch++;busy=false;auto.checked=false;q('#write').disabled=q('#read').disabled=q('#diagnose').disabled=false;
  window.removeEventListener('click',capture,true);
 }
 const routeKey=key+'.page',pendingKey=key+'.jump';
@@ -517,12 +522,13 @@ async function run(command,id,proof){
    const pos=s.lastIndexOf(command+'\n'),reply=pos>=0?s.slice(pos+command.length).trim():s;
    if(/(?:^|\n)(ERROR|\+CM[ES] ERROR:.*)$/.test(reply))throw Error('Erreur du modem. Consulte la réponse dans Commande AT.');
    if(special&&s.startsWith(command+'\n')&&(erase?reply==='OK':reply.startsWith('+CMGR:')))return completed(reply);
+   if(command==='AT+CSMS?'&&/^\+CSMS:/m.test(reply))return completed(reply);
    if(command===mode&&reply==='OK'||command===cmd&&(reply==='OK'||reply.includes('+CMGL:')))return completed(reply);
   }
   for(const node of prev.keys())if(!current.has(node))prev.delete(node);
  }
  throw Error('Aucune nouvelle réponse identifiable. Vérifie le résultat AT ou utilise la lecture par collage.');
- }finally{if(erase)clearCommand(f,command)}
+ }finally{if(erase||command==='AT+CSMS?')clearCommand(f,command)}
 }
 let deleting=false, issued=false;
 function clearCommand(f,c){
@@ -588,7 +594,7 @@ q('#undo').onclick=()=>{
 async function read(){
  if(composing||deleting||busy||panel.hidden||document.hidden)return;
  if(!pair){auto.checked=false;info.textContent='Ouvre Commande AT, puis Réglages → Associer.';return}
- const id=++epoch;busy=true;q('#write').disabled=q('#read').disabled=true;info.textContent='Lecture en cours…';
+ const id=++epoch;busy=true;q('#write').disabled=q('#read').disabled=q('#diagnose').disabled=true;info.textContent='Lecture en cours…';
  try{
   info.textContent='1/2 · Préparation du modem…';
   await run(mode,id);
@@ -600,8 +606,48 @@ async function read(){
   if(id===epoch){remember();show(result,true)}
  }
  catch(err){if(id===epoch){auto.checked=false;clearInterval(refreshTimer);info.textContent=err.message}}
- finally{if(id===epoch){busy=false;q('#write').disabled=q('#read').disabled=false}}
+ finally{if(id===epoch){busy=false;q('#write').disabled=q('#read').disabled=q('#diagnose').disabled=false}}
 }
+let lastSend='Aucun essai depuis le chargement',diagnosing=false;
+function statusSMS(r){
+ const cms=r.body.match(/^\+CMS ERROR:\s*(\d{1,4})\s*$/im);
+ const label=cms?'CMS '+cms[1]:/^\+CMGS:\s*\d+/im.test(r.body)?'CMGS':/^(OK|Sent|Success)$/i.test(r.body.trim())?'OK':/sendsms/i.test(r.body)?'mention sendsms':/smsbox=send|outbox|boîte d.envoi/i.test(r.body)?'boîte d’envoi':'autre réponse';
+ return (r.redirected?'redirection · ':'')+(r.route||'réponse')+' · '+label;
+}
+function inspectSMS(html){
+ const formData=formDataSMS(html,'','');
+ if(!formData)return 'Formulaire non reconnu ou session expirée';
+ const encoding=formData instanceof FormData?'multipart':'urlencoded';
+ return 'Formulaire reconnu · '+encoding+' · '+(/sendsms\b/i.test(html)?'sendsms mentionné':'sendsms non indiqué');
+}
+function reportService(reply){
+ const m=reply.match(/^\+CSMS:\s*(\d+),\s*([01]),\s*([01]),\s*([01])\s*$/m);
+ if(!m)return 'Réponse non reconnue';
+ return 'SMS sortants '+(m[3]==='1'?'pris en charge':'non pris en charge')+' (service '+m[1]+')';
+}
+async function diagnostic(){
+ if(busy||deleting||sending||composing||diagnosing||panel.hidden)return;
+ diagnosing=busy=true;
+ const id=++epoch,out=q('#report');
+ const lock=v=>{for(const selector of ['#diagnose','#read','#prefs','#bind','#paste','#write'])q(selector).disabled=v};
+ lock(true);out.textContent='Vérification locale en cours…';
+ let web='Page SMS inaccessible',modem='Commande AT indisponible';
+ try{
+  try{
+   const r=await requestSMS(smsBase+'smsnew?nomodal=&iface=4g',{method:'GET',redirect:'error'});
+   web=inspectSMS(r.body);
+  }catch{}
+  if(id!==epoch||panel.hidden||document.hidden)return;
+  if(pair){
+   try{modem=reportService(await run('AT+CSMS?',id))}catch{modem='Réponse AT indisponible'}
+  }
+  if(id===epoch)out.textContent='Modem · '+modem+'\nCudy · '+web+'\nDernier essai · '+lastSend+'\nAucun SMS envoyé par ce contrôle.';
+ }finally{
+  diagnosing=false;
+  if(id===epoch){busy=false;lock(false)}
+ }
+}
+q('#diagnose').onclick=diagnostic;
 let composing=false,sending=false,submittedSMS=false;
 const smsBase='/cgi-bin/luci/admin/network/gcom/sms/';
 const phoneField=q('#recipient'),draft=q('#draft'),statusLine=q('#delivery');
@@ -629,7 +675,7 @@ function compose(on,to=''){
  q('#prefs').setAttribute('aria-expanded','false');
  q('h2').textContent=on?'Nouveau SMS':'Mes SMS';
  if(on){
-  clearInterval(refreshTimer);
+  q('#report').textContent='';clearInterval(refreshTimer);
   phoneField.disabled=draft.disabled=false;phoneField.value=to;draft.value='';submittedSMS=false;
   statusLine.textContent='Envoi expérimental via la SIM du Cudy. Vérifie le numéro et le tarif de ton forfait.';
   updateDraft();(to?draft:phoneField).focus();
@@ -644,7 +690,9 @@ async function requestSMS(url,options={}){
  try{
   const response=await fetch(url,{mode:'same-origin',credentials:'same-origin',cache:'no-store',signal:controller.signal,...options});
   if(!response.ok)throw Error('HTTP '+response.status);
-  return {body:await response.text(),redirected:response.redirected};
+  const end=response.url?new URL(response.url).pathname.split('/').pop():'';
+  const route=['sendsms','smsnew','smslist','sms'].includes(end)?end:'autre page';
+  return {body:await response.text(),redirected:response.redirected,route};
  }finally{clearTimeout(timeout)}
 }
 function formDataSMS(html,phone,text){
@@ -668,12 +716,15 @@ async function transmit(phone,text,transport=requestSMS,build=formDataSMS){
  const form=await transport(url);
  const data=build(form.body,phone,text);
  if(!data)throw Error('form');
- submittedSMS=true;
+ submittedSMS=true;lastSend='Formulaire soumis, résultat inconnu';
  let result=await transport(url,{method:'POST',body:data});
+ lastSend=statusSMS(result);
  // A normal redirect was already followed by fetch. Never repeat it.
  if(needsSend(result)){
+  lastSend='Étape sendsms, résultat inconnu';
   result=await transport(smsBase+'sendsms?iface=4g&phone='+hexSMS(phone)+'&content='+hexSMS(text),{redirect:'error'});
  }
+ lastSend=statusSMS(result);
  const answer=result.body.trim();
  if(/^\+CMS ERROR:|^ERROR$/im.test(answer))return 'Le modem a signalé une erreur. Vérifie la ligne avant tout nouvel essai.';
  if(/^\+CMGS:\s*\d+(?:,[^\n]*)?\s+OK$/i.test(answer))return 'Envoi accepté par le modem. Livraison non confirmée.';
@@ -686,7 +737,7 @@ async function sendSMS(event){
  if(!phone||!validText(text)||!confirm('Envoyer depuis la SIM du Cudy au '+phone+' ?\n\n'+text+'\n\nFacturation possible selon ton forfait.'))return;
  sending=true;phoneField.disabled=draft.disabled=q('#back').disabled=q('#close').disabled=true;
  statusLine.textContent='Envoi en cours…';updateDraft();
- try{statusLine.textContent=await transmit(phone,text)}
+ try{statusLine.textContent=await transmit(phone,text)+' · '+lastSend}
  catch{statusLine.textContent=submittedSMS?'Envoi incertain. Aucun renvoi automatique. Vérifie la réception.':'Aucun envoi. Formulaire SMS indisponible. Vérifie la connexion au Cudy.'}
  finally{
   sending=false;q('#back').disabled=q('#close').disabled=false;
@@ -699,7 +750,9 @@ q('#send').onclick=sendSMS;
 phoneField.oninput=draft.oninput=updateDraft;
 
 q('#open').onclick=()=>jump();q('#cancel').onclick=()=>jumping?cancelJump():open();
-q('#close').onclick=()=>{if(issued||sending)return;stop();view('closed');if(composing)compose(false);resetList();q('textarea').value='';search.value=''};
+q('#close').onclick=()=>{if(issued||sending)return;
+ if(diagnosing){for(const selector of ['#diagnose','#prefs','#bind','#paste'])q(selector).disabled=false}
+ stop();view('closed');if(composing)compose(false);resetList();q('textarea').value='';search.value=''};
 q('#bind').onclick=()=>{if(deleting)return;
  stop();settings(false);chosen=null;view('select');q('span').textContent='1/2 • Touche le champ de saisie de la commande AT.';
  window.addEventListener('click',capture,true);
