@@ -1,6 +1,6 @@
 # Cudy SMS · LT400 EU V3.0
 
-Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.3.0, testée en simulation. La lecture directe reste à vérifier sur le routeur.
+Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.4.0, testée en simulation. La lecture directe reste à vérifier sur le routeur.
 
 ## Installation et mise à jour
 
@@ -10,14 +10,20 @@ Lecteur local de SMS pour Tampermonkey dans Microsoft Edge. Version 0.3.0, test�
 
 Les mises à jour suivent la branche `main` selon les réglages de Tampermonkey. Aucun compte GitHub requis.
 
-## Lecture
+## Accès rapide
 
-1. Sur [le routeur](http://192.168.10.1/), ouvre **Cellulaire → Commande AT** puis **SMS**. Si la commande est déjà associée, touche **Actualiser**.
-2. Pour configurer la lecture, utilise le bouton de réglages à côté d’Actualiser puis **Associer**. Désigne le champ vide et le bouton bleu d’exécution AT du routeur.
-3. Les SMS sont triés du plus récent au plus ancien. Le filtre **Nouveaux** conserve les messages détectés comme non lus tant que le panneau reste ouvert. La recherche ignore les accents. L’icône de copie place le texte du message dans le presse-papiers si le navigateur le permet.
-4. Le menu de réglages contient aussi la lecture par collage et l’actualisation toutes les 60 secondes lorsque l’onglet est visible. Fermer le panneau arrête l’actualisation et efface sa liste.
+Dans **Cellulaire → Commande AT**, ouvre **SMS** et touche **Actualiser** une première fois. L’association de la version précédente reste utilisable. Si nécessaire, utilise **Réglages → Associer** puis désigne le champ vide et le bouton bleu du routeur.
 
-Le lecteur interroge uniquement la mémoire active avec `AT+CMGF=1` et `AT+CMGL="ALL"`. Les messages peuvent passer à l’état lu sur le modem. Le script ne les envoie pas à GitHub et ne les enregistre pas dans le stockage local. Seule l’association des contrôles AT y est conservée. Aucun envoi ni suppression.
+Le grand bouton **SMS** retrouve ensuite la page mémorisée et tente d’activer l’onglet Commande AT. En cas de redirection vers la connexion, reconnecte-toi puis réessaie. Le raccourci dépend des intitulés et du chemin utilisés par le firmware.
+
+## Lecture et suppression
+
+- **Actualiser** lit la mémoire active uniquement. Le modem peut marquer les messages comme lus. Le filtre **Nouveaux** conserve leur état initial pendant l’ouverture du panneau.
+- **Réglages** propose la lecture par collage et l’actualisation toutes les 60 secondes quand le panneau et la page sont visibles.
+- La **corbeille** lance la suppression d’un seul SMS. Tu as quatre secondes pour annuler. La suppression est définitive une fois la commande transmise. Évite de changer de mémoire ou d’utiliser les commandes AT dans un autre onglet pendant l’opération.
+- Le lecteur relit l’emplacement avec `AT+CMGR` et compare l’expéditeur, la date, l’heure et le texte avant de demander `AT+CMGD=<index>`. Une réponse inattendue bloque la demande. Si le résultat est incertain, actualise avant de réessayer. Les messages collés ne peuvent pas être supprimés.
+
+Le script mémorise localement les sélecteurs des contrôles et le chemin de la page AT. Aucun SMS n’est enregistré dans le stockage local ni envoyé à GitHub.
 
 ## Code
 
@@ -25,11 +31,11 @@ Le lecteur interroge uniquement la mémoire active avec `AT+CMGF=1` et `AT+CMGL=
 // ==UserScript==
 // @name         Cudy SMS • LT400
 // @namespace    local.cudy.sms
-// @version      0.3.0
+// @version      0.4.0
 // @homepageURL  https://github.com/oreaweb/cudy-sms
 // @updateURL    https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
 // @downloadURL  https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
-// @description  Lecture locale des SMS depuis l’onglet Commande AT du LT400.
+// @description  Lecture et suppression individuelle des SMS du LT400.
 // @match        http://192.168.10.1/*
 // @match        https://192.168.10.1/*
 // @grant        none
@@ -44,6 +50,7 @@ host.id='cudy-sms-local';
 document.body.append(host);
 const root=host.attachShadow({mode:'closed'});
 const icons={
+ trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
  mail:'M3 5h18v14H3z M3 6l9 7 9-7',
  close:'M6 6l12 12M6 18L18 6',
  refresh:'M20 11a8 8 0 1 0-2 6M20 4v7h-7',
@@ -61,7 +68,7 @@ button:active{transform:scale(.97)}button:disabled{opacity:.6}button:focus-visib
 #open,#hint,section{position:fixed;z-index:2147483646}
 #open,#hint{bottom:calc(84px + env(safe-area-inset-bottom));right:14px;box-shadow:0 5px 22px #052d5540}
 #open,#read,#bind,#paste{background:#006bca;color:white}
-#open{border-radius:24px;padding:0 20px;min-height:48px}
+#open{border-radius:36px;padding:0 26px;min-height:64px;font-size:21px;gap:11px;border:2px solid white}
 #hint{max-width:min(360px,92vw);background:#143454;color:white;padding:14px;border-radius:16px}
 #cancel{color:#143454;margin:6px}
 section{inset:0;background:#06233d80;display:grid;place-items:center;overscroll-behavior:contain}
@@ -96,6 +103,10 @@ header,nav,#inbox,#options{padding:10px 12px 0}#info{padding:6px 12px 9px}
 header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padding:12px}
 }
 @media(max-width:365px){#read b{display:none}#read{width:44px}}
+#open svg{width:27px;height:27px}.trash{background:#fff0f1;color:#b22739;width:44px;min-width:44px;padding:0}
+#undo{background:#b22739;color:white;margin:6px 12px;align-self:center}
+#info{overflow-wrap:anywhere}
+@media(max-width:440px){.avatar{display:none}.row{gap:4px}article{padding:10px}.sender{font-size:15px}}
 </style>
 <aside>
 <button id="open">${icon('mail')} SMS</button>
@@ -109,7 +120,7 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 <nav><label>${icon('search')}<input type="search" autocomplete="off" placeholder="Rechercher" aria-label="Numéro ou texte"></label>
 <button id="fresh" aria-pressed="false">Nouveaux</button></nav>
 <div id="info" role="status"></div>
-<div id="inbox"><div id="list"></div><div id="empty">${icon('mail')}<div id="msg">Appuie sur Actualiser pour lire les SMS de la mémoire active.</div></div></div>
+<button id="undo" hidden>Annuler la suppression</button><div id="inbox"><div id="list"></div><div id="empty">${icon('mail')}<div id="msg">Appuie sur Actualiser pour lire les SMS de la mémoire active.</div></div></div>
 <div id="options" hidden>
 <div class="setting"><strong>Réglages de lecture</strong>
 <label><input type="checkbox" id="auto">Actualiser toutes les 60 s</label>
@@ -117,7 +128,7 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 <div class="setting"><strong>Connexion au Cudy</strong><p>Dans Cellulaire → Commande AT, désigne le champ puis le bouton bleu du routeur.</p><button id="bind">Associer</button></div>
 <details><summary>Lire par collage</summary><p>Exécute AT+CMGF=1 puis AT+CMGL="ALL" et colle la réponse.</p>
 <textarea rows="4" placeholder="Réponse +CMGL…" autocomplete="off" spellcheck="false"></textarea><button id="paste">Afficher</button></details>
-<small>Cudy SMS · v0.3.0 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
+<small>Cudy SMS · v0.4.0 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
 </div></main></section></aside>`;
 const q=s=>root.querySelector(s), panel=q('section'), info=q('#info'), list=q('#list'),auto=q('#auto'),search=q('[type=search]');
 const key='cudy.sms.binding.v2',cmd='AT+CMGL="ALL"',mode='AT+CMGF=1';
@@ -129,7 +140,7 @@ function parse(raw){
   const [line,...body]=part.split('\n'),m=line.match(/^(\d+)\s*,\s*"(REC READ|REC UNREAD)"\s*,\s*"([^"]*)"/);
   if(!m)continue;
   const d=line.match(/(\d\d)\/(\d\d)\/(\d\d),(\d\d:\d\d:\d\d)/);
-  items.push({from:m[3]||'Inconnu',fresh:m[2]==='REC UNREAD',date:d?d[3]+'/'+d[2]+'/20'+d[1]+' · '+d[4]:'',stamp:d?d[0]:'',body:body.join('\n').trim()});
+  items.push({index:Number(m[1]),from:m[3]||'Inconnu',fresh:m[2]==='REC UNREAD',date:d?d[3]+'/'+d[2]+'/20'+d[1]+' · '+d[4]:'',stamp:d?d[0]:'',body:body.join('\n').trim()});
  }
  return items.sort((a,b)=>b.stamp.localeCompare(a.stamp));
 }
@@ -171,7 +182,7 @@ async function copyBody(button,body){
   button.textContent='Copié';setTimeout(()=>button.innerHTML=icon('copy'),1500);
  }catch{info.textContent='Copie indisponible. Maintiens le doigt sur le texte pour le sélectionner.'}
 }
-function show(raw){
+function show(raw,live=false){
  const scroll=q('#inbox').scrollTop;
  latest=parse(raw);list.replaceChildren();
  const current=new Set();
@@ -188,7 +199,14 @@ function show(raw){
   const body=element('div','body',x.body),copy=element('button','copy','');
   copy.innerHTML=icon('copy');copy.title='Copier le texte';copy.setAttribute('aria-label',copy.title);
   copy.onclick=()=>copyBody(copy,body);
-  row.append(avatar,sender,copy);card.append(row,body);list.append(card);
+  row.append(avatar,sender,copy);
+  if(live&&x.stamp&&Number.isSafeInteger(x.index)){
+   const trash=element('button','trash','');
+   trash.innerHTML=icon('trash');trash.title='Supprimer ce SMS';trash.setAttribute('aria-label',trash.title);
+   trash.onclick=e=>{if(e.isTrusted)removeOne(x)};
+   row.append(trash);
+  }
+  card.append(row,body);list.append(card);
  }
  newKeys=current;
  const n=latest.length;
@@ -225,6 +243,50 @@ function stop(){
  epoch++;busy=false;auto.checked=false;q('#read').disabled=false;
  window.removeEventListener('click',capture,true);
 }
+const routeKey=key+'.page',pendingKey=key+'.jump';
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function safeRoute(p){
+ return typeof p==='string'&&/^\/cgi-bin\/luci\/admin\/[a-z0-9_/-]+$/i.test(p)&&!/(reboot|reset|logout|remove|delete|flash|upgrade)/i.test(p);
+}
+function remember(){
+ try{if(pair&&valid(...pair)&&safeRoute(location.pathname))localStorage.setItem(routeKey,location.pathname)}catch{}
+}
+function tabLink(pattern){
+ return [...document.querySelectorAll('a,button,[role=tab],li,.nav-link')].find(e=>e.offsetWidth&&pattern.test((e.innerText||'').trim())&&(!e.href||e.origin===location.origin));
+}
+async function jump(resume=false){
+ let dest;
+ try{dest=localStorage.getItem(routeKey)}catch{}
+ restore();
+ if(pair&&valid(...pair)){remember();open();return}
+ const at=/^(commande[s]? AT|AT commands?)$/i;
+ if(!resume&&!tabLink(at)&&safeRoute(dest)&&dest!==location.pathname){
+  try{sessionStorage.setItem(pendingKey,String(Date.now()));location.assign(dest);return}catch{}
+ }
+ const token=++epoch;
+ let triedSettings=false, triedAT=false;
+ for(let i=0;i<24;i++){
+  if(token!==epoch)return;
+  restore();
+  if(pair&&valid(...pair)){remember();break}
+  const link=tabLink(at);
+  if(link&&!triedAT){triedAT=true;link.click()}
+  else if(!link&&!triedSettings&&(resume||dest===location.pathname)&&/Cellulaire|Cellular/i.test(document.body.innerText)){
+   const settingsTab=tabLink(/^(Paramètres|Settings)$/i);
+   if(!settingsTab)break;
+   triedSettings=true;settingsTab.click();
+  }else if(!triedAT&&!triedSettings&&!resume)break;
+  if(triedAT&&i>=5&&!pair)break;
+  await sleep(180);
+ }
+ if(token===epoch)open();
+}
+function resumeJump(){
+ try{
+  const time=Number(sessionStorage.getItem(pendingKey));sessionStorage.removeItem(pendingKey);
+  if(time&&Date.now()-time<20000&&location.pathname===localStorage.getItem(routeKey))jump(true);
+ }catch{}
+}
 function open(){
  stop();view('panel');restore();settings(!pair||!valid(...pair));
  info.textContent=pair&&valid(...pair)?'Prêt à lire les SMS.':'Dans Commande AT, ouvre les réglages et touche Associer.';
@@ -244,7 +306,7 @@ function capture(e){
  if(!valid(chosen,b)||!confirm('Utiliser le bouton « '+label(b)+' » pour exécuter AT+CMGF=1 puis AT+CMGL="ALL" ?')){
   info.textContent='Association annulée. Vérifie que tu es dans Commande AT.';return;
  }
- pair=[chosen,b];
+ pair=[chosen,b];remember();
  try{localStorage.setItem(key,JSON.stringify([path(chosen),path(b),label(b)]))}catch{}
  read();
 }
@@ -272,13 +334,18 @@ async function ready(id){
  }
  throw Error('Commande AT indisponible après 15 s. Vérifie que le bouton bleu est actif puis réessaie ou touche Associer.');
 }
-async function run(command,id){
+async function run(command,id,checkedPair){
+ const special=/^AT\+CMG[RD]=\d+$/.test(command);
+ const erase=command.startsWith('AT+CMGD=');
  const [f,b]=await ready(id);
  if(id!==epoch)throw Error('Arrêt');
  if(command===mode&&modeConfirmed(f))return 'OK';
+ if(erase&&(!special||!deleting||!checkedPair||checkedPair!==pair||document.hidden||panel.hidden))throw Error('Vérification interrompue.');
  const prev=outputs(f);
+ try{
  f.value=command;f.dispatchEvent(new Event('input',{bubbles:true}));
  if(f.value!==command||id!==epoch)throw Error('Commande interrompue.');
+ if(erase){issued=true;q('#undo').hidden=true;info.textContent='Suppression en cours…'}
  b.click();
  for(let i=0;i<50;i++){
   await new Promise(r=>setTimeout(r,200));
@@ -289,14 +356,63 @@ async function run(command,id){
    if(command===cmd&&s.includes(mode)&&!s.includes(cmd+'\n')&&!s.includes('+CMGL:'))continue;
    const pos=s.lastIndexOf(command+'\n'),reply=pos>=0?s.slice(pos+command.length).trim():s;
    if(/(?:^|\n)(ERROR|\+CM[ES] ERROR:.*)$/.test(reply))throw Error('Erreur du modem. Consulte la réponse dans Commande AT.');
+   if(special&&s.startsWith(command+'\n')&&(erase?reply==='OK':reply.startsWith('+CMGR:')))return reply;
    if(command===mode&&reply==='OK'||command===cmd&&(reply==='OK'||reply.includes('+CMGL:')))return reply;
   }
   for(const node of prev.keys())if(!current.has(node))prev.delete(node);
  }
  throw Error('Aucune nouvelle réponse identifiable. Vérifie le résultat AT ou utilise la lecture par collage.');
+ }finally{if(special)clearCommand(f,command)}
 }
+let deleting=false, issued=false;
+function clearCommand(f,c){
+ if(f.value.trim()===c){f.value='';f.dispatchEvent(new Event('input',{bubbles:true}))}
+}
+function sameMessage(x,reply){
+ const body=reply.replace(/\r/g,'').trim().replace(/\n\s*OK$/,'').trim();
+ if(!/^\+CMGR:\s*"REC (?:READ|UNREAD)",/.test(body))return false;
+ const rows=parse(body.replace(/^\+CMGR:\s*/,'+CMGL: '+x.index+',')+'\nOK');
+ return rows.length===1&&!!x.stamp&&rows[0].from===x.from&&rows[0].stamp===x.stamp&&rows[0].body===x.body;
+}
+async function removeOne(x){
+ if(busy||deleting||!latest.includes(x)||!Number.isSafeInteger(x.index)||x.index<0)return;
+ const id=++epoch;
+ const undo=q('#undo'),readBtn=q('#read');
+ busy=deleting=true;issued=false;
+ readBtn.disabled=q('#prefs').disabled=true;undo.hidden=false;
+ let refresh=false;
+ try{
+  for(let n=4;n>0;n--){
+   info.textContent='Suppression dans '+n+' s · '+x.from+' · '+x.date;
+   await sleep(1000);
+   if(id!==epoch||document.hidden||panel.hidden)return;
+  }
+  info.textContent='Vérification du SMS…';
+  const check='AT+CMGR='+x.index;
+  const verified=await run(check,id);
+  if(id!==epoch)return;
+  if(!sameMessage(x,verified))throw Error('SMS différent ou introuvable. Actualise la liste.');
+  const checkedPair=pair;
+  await sleep(1000);
+  if(id!==epoch||document.hidden||panel.hidden)return;
+  if(pair!==checkedPair)throw Error('Association modifiée.');
+  await run('AT+CMGD='+x.index,id,checkedPair);
+  refresh=true;
+ }catch(err){
+  if(id===epoch)info.textContent=issued?'Suppression non confirmée. Actualise avant de réessayer.':'Aucune suppression. '+err.message;
+ }finally{
+  undo.hidden=true;deleting=false;issued=false;readBtn.disabled=q('#prefs').disabled=false;
+  busy=false;
+  if(id===epoch&&refresh&&!panel.hidden&&!document.hidden)await read();
+  else if(id===epoch&&document.hidden)info.textContent='Actualise la liste pour vérifier les SMS.';
+ }
+}
+q('#undo').onclick=()=>{
+ if(!deleting||issued)return;
+ epoch++;q('#undo').hidden=true;info.textContent='Suppression annulée.';
+};
 async function read(){
- if(busy||panel.hidden||document.hidden)return;
+ if(deleting||busy||panel.hidden||document.hidden)return;
  if(!pair){auto.checked=false;info.textContent='Ouvre Commande AT, puis Réglages → Associer.';return}
  const id=++epoch;busy=true;q('#read').disabled=true;info.textContent='Lecture en cours…';
  try{
@@ -307,14 +423,14 @@ async function read(){
   await new Promise(r=>setTimeout(r,1000));
   if(id!==epoch)return;
   const result=await run(cmd,id);
-  if(id===epoch)show(result);
+  if(id===epoch){remember();show(result,true)}
  }
  catch(err){if(id===epoch){auto.checked=false;info.textContent=err.message}}
  finally{if(id===epoch){busy=false;q('#read').disabled=false}}
 }
-q('#open').onclick=open;q('#cancel').onclick=open;
-q('#close').onclick=()=>{stop();view('closed');resetList();q('textarea').value='';search.value=''};
-q('#bind').onclick=()=>{
+q('#open').onclick=()=>jump();q('#cancel').onclick=open;
+q('#close').onclick=()=>{if(issued)return;stop();view('closed');resetList();q('textarea').value='';search.value=''};
+q('#bind').onclick=()=>{if(deleting)return;
  stop();settings(false);chosen=null;view('select');q('span').textContent='1/2 • Touche le champ de saisie de la commande AT.';
  window.addEventListener('click',capture,true);
 };
@@ -323,7 +439,8 @@ q('#fresh').onclick=()=>{onlyNew=!onlyNew;filter()};
 q('#read').onclick=()=>{settings(false);read()};
 panel.onkeydown=e=>{if(e.key==='Escape')q('#close').click()};
 search.oninput=filter;
-q('#paste').onclick=()=>{stop();resetList();show(q('textarea').value)};
+q('#paste').onclick=()=>{if(deleting)return;stop();resetList();show(q('textarea').value)};
+resumeJump();
 setInterval(()=>{if(auto.checked&&!document.hidden&&!panel.hidden)read()},60000);
 })();
 ```
