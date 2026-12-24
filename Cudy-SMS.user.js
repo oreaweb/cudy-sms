@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         Cudy SMS • LT400
 // @namespace    local.cudy.sms
-// @version      0.4.5
+// @version      0.5.0
 // @homepageURL  https://github.com/oreaweb/cudy-sms
 // @updateURL    https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
 // @downloadURL  https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
-// @description  Lecture et suppression individuelle des SMS du LT400.
+// @description  Lecture, envoi expérimental et suppression individuelle des SMS du LT400.
 // @match        http://192.168.10.1/*
 // @match        https://192.168.10.1/*
 // @grant        none
@@ -77,6 +77,12 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 #undo{background:#b22739;color:white;margin:6px 12px;align-self:center}
 #info{overflow-wrap:anywhere}
 @media(max-width:440px){.avatar{display:none}.row{gap:4px}article{padding:10px}.sender{font-size:15px}}
+#compose{overflow:auto;padding:16px;flex:1}
+#compose label{display:block;font-weight:600;margin:8px 0}
+#recipient{display:block;width:100%;padding:12px;border:1px solid #aebfd0;border-radius:10px;font-size:17px}
+#draft{margin:0;resize:vertical}#send,#write{background:#006bca;color:white}
+#delivery{font-weight:600;overflow-wrap:anywhere}.reply{margin-top:12px;color:#075992}
+#write{margin:0 0 12px;min-width:140px}
 </style>
 <aside>
 <button id="open">${icon('mail')} SMS</button>
@@ -90,7 +96,7 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 <nav><label>${icon('search')}<input type="search" autocomplete="off" placeholder="Rechercher" aria-label="Numéro ou texte"></label>
 <button id="fresh" aria-pressed="false">Nouveaux</button></nav>
 <div id="info" role="status"></div>
-<button id="undo" hidden>Annuler la suppression</button><div id="inbox"><div id="list"></div><div id="empty">${icon('mail')}<div id="msg">Appuie sur Actualiser pour lire les SMS de la mémoire active.</div></div></div>
+<button id="undo" hidden>Annuler la suppression</button><div id="inbox"><button id="write">＋ Nouveau SMS</button><div id="list"></div><div id="empty">${icon('mail')}<div id="msg">Appuie sur Actualiser pour lire les SMS de la mémoire active.</div></div></div>
 <div id="options" hidden>
 <div class="setting"><strong>Réglages de lecture</strong>
 <label><input type="checkbox" id="auto" checked>Actualiser toutes les 60 s</label>
@@ -98,8 +104,17 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 <div class="setting"><strong>Connexion au Cudy</strong><p>Dans Cellulaire → Commande AT, désigne le champ puis le bouton bleu du routeur.</p><button id="bind">Associer</button></div>
 <details><summary>Lire par collage</summary><p>Exécute AT+CMGF=1 puis AT+CMGL="ALL" et colle la réponse.</p>
 <textarea rows="4" placeholder="Réponse +CMGL…" autocomplete="off" spellcheck="false"></textarea><button id="paste">Afficher</button></details>
-<small>Cudy SMS · v0.4.5 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
-</div></main></section></aside>`;
+<small>Cudy SMS · v0.5.0 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
+</div>
+<div id="compose" hidden><div class="setting">
+<label for="recipient">Destinataire</label>
+<input id="recipient" type="tel" autocomplete="off" placeholder="06, 07 ou numéro international avec +">
+<label for="draft">Message</label>
+<textarea id="draft" rows="4" placeholder="Ton message…" spellcheck="false" autocomplete="off"></textarea>
+<small><b id="count"></b> · Un SMS court, sans emoji. Accents acceptés.</small>
+<p role="status" id="delivery"></p>
+<div class="line"><button id="back">Retour</button><button id="send" disabled>Envoyer</button></div>
+</div></div></main></section></aside>`;
 const q=s=>root.querySelector(s), panel=q('section'), info=q('#info'), list=q('#list'),auto=q('#auto'),search=q('[type=search]');
 const key='cudy.sms.binding.v2',cmd='AT+CMGL="ALL"',mode='AT+CMGF=1';
 let pair, busy=false,epoch=0;
@@ -176,7 +191,13 @@ function show(raw,live=false){
    trash.onclick=e=>{if(e.isTrusted)removeOne(x)};
    row.append(trash);
   }
-  card.append(row,body);list.append(card);
+  card.append(row,body);
+  const number=numberForSMS(x.from);
+  if(live&&number){
+   const reply=element('button','reply','Répondre');
+   reply.onclick=()=>compose(true,number);card.append(reply);
+  }
+  list.append(card);
  }
  newKeys=current;
  const n=latest.length;
@@ -226,7 +247,7 @@ auto.onchange=()=>{
 };
 function stop(){
  clearInterval(refreshTimer);
- epoch++;busy=false;auto.checked=false;q('#read').disabled=false;
+ epoch++;busy=false;auto.checked=false;q('#write').disabled=q('#read').disabled=false;
  window.removeEventListener('click',capture,true);
 }
 const routeKey=key+'.page',pendingKey=key+'.jump';
@@ -525,9 +546,9 @@ q('#undo').onclick=()=>{
  epoch++;q('#undo').hidden=true;info.textContent='Suppression annulée.';
 };
 async function read(){
- if(deleting||busy||panel.hidden||document.hidden)return;
+ if(composing||deleting||busy||panel.hidden||document.hidden)return;
  if(!pair){auto.checked=false;info.textContent='Ouvre Commande AT, puis Réglages → Associer.';return}
- const id=++epoch;busy=true;q('#read').disabled=true;info.textContent='Lecture en cours…';
+ const id=++epoch;busy=true;q('#write').disabled=q('#read').disabled=true;info.textContent='Lecture en cours…';
  try{
   info.textContent='1/2 · Préparation du modem…';
   await run(mode,id);
@@ -539,10 +560,106 @@ async function read(){
   if(id===epoch){remember();show(result,true)}
  }
  catch(err){if(id===epoch){auto.checked=false;clearInterval(refreshTimer);info.textContent=err.message}}
- finally{if(id===epoch){busy=false;q('#read').disabled=false}}
+ finally{if(id===epoch){busy=false;q('#write').disabled=q('#read').disabled=false}}
 }
+let composing=false,sending=false,submittedSMS=false;
+const smsBase='/cgi-bin/luci/admin/network/gcom/sms/';
+const phoneField=q('#recipient'),draft=q('#draft'),statusLine=q('#delivery');
+function numberForSMS(value){
+ const n=value.replace(/[ .()-]/g,'').replace(/^00/,'+');
+ if(/^0[67]\d{8}$/.test(n))return '+33'+n.slice(1);
+ return /^\+[1-9]\d{7,14}$/.test(n)?n:'';
+}
+function validText(text){
+ return text.trim().length>0&&text.length<=70&&!/[\x00-\x09\x0b-\x1f\x7f\ud800-\udfff\u202a-\u202e\u2066-\u2069]/.test(text);
+}
+function hexSMS(text){
+ return Array.from(text,c=>c.charCodeAt(0).toString(16).padStart(4,'0')).join('').toUpperCase();
+}
+function updateDraft(){
+ q('#count').textContent=draft.value.length+' / 70';
+ q('#send').disabled=sending||submittedSMS||!numberForSMS(phoneField.value)||!validText(draft.value);
+}
+function compose(on,to=''){
+ if(sending||deleting||(on&&busy))return;
+ composing=on;
+ q('#compose').hidden=!on;
+ for(const id of ['#read','#prefs','#info','nav','#inbox'])q(id).hidden=on;
+ q('#options').hidden=true;
+ q('#prefs').setAttribute('aria-expanded','false');
+ q('h2').textContent=on?'Nouveau SMS':'Mes SMS';
+ if(on){
+  clearInterval(refreshTimer);
+  phoneField.disabled=draft.disabled=false;phoneField.value=to;draft.value='';submittedSMS=false;
+  statusLine.textContent='Envoi expérimental via la SIM du Cudy. Vérifie le numéro et le tarif de ton forfait.';
+  updateDraft();(to?draft:phoneField).focus();
+ }else{
+  phoneField.value=draft.value=statusLine.textContent='';
+  settings(!pair||!valid(...pair));
+  if(!panel.hidden)schedule();
+ }
+}
+async function requestSMS(url,options={}){
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),30000);
+ try{
+  const response=await fetch(url,{mode:'same-origin',credentials:'same-origin',cache:'no-store',signal:controller.signal,...options});
+  if(!response.ok)throw Error('HTTP '+response.status);
+  return {body:await response.text(),redirected:response.redirected};
+ }finally{clearTimeout(timeout)}
+}
+function formDataSMS(html,phone,text){
+ const doc=new DOMParser().parseFromString(html,'text/html');
+ const form=[...doc.forms].find(f=>f.elements.namedItem('cbid.smsnew.1.phone')&&f.elements.namedItem('cbid.smsnew.1.content'));
+ if(!form)return null;
+ const val=name=>form.elements.namedItem(name)?.value;
+ if(!val('token'))return null;
+ const data=form.enctype==='multipart/form-data'?new FormData():new URLSearchParams();
+ data.set('token',val('token'));data.set('timeclock',val('timeclock')??'0');
+ data.set('cbi.submit','1');data.set('cbid.smsnew.1.phone',phone);
+ data.set('cbid.smsnew.1.content',text);data.set('cbid.smsnew.1.send',val('cbid.smsnew.1.send')||'Send');
+ return data;
+}
+function needsSend(r){
+ if(r.redirected||/\+CMGS:|\+CMS ERROR|^ERROR/im.test(r.body))return false;
+ return /<script\b[^>]*>(?:(?!<\/script>)[\s\S])*?(?:location(?:\.href)?\s*=|location\.(?:replace|assign)\s*\()\s*['"][^'"\s]*\/admin\/network\/gcom\/sms\/sendsms\?/i.test(r.body);
+}
+async function transmit(phone,text,transport=requestSMS,build=formDataSMS){
+ const url=smsBase+'smsnew?nomodal=&iface=4g';
+ const form=await transport(url);
+ const data=build(form.body,phone,text);
+ if(!data)throw Error('form');
+ submittedSMS=true;
+ let result=await transport(url,{method:'POST',body:data});
+ // A normal redirect was already followed by fetch. Never repeat it.
+ if(needsSend(result)){
+  result=await transport(smsBase+'sendsms?iface=4g&phone='+hexSMS(phone)+'&content='+hexSMS(text),{redirect:'error'});
+ }
+ const answer=result.body.trim();
+ if(/^\+CMS ERROR:|^ERROR$/im.test(answer))return 'Le modem a signalé une erreur. Vérifie la ligne avant tout nouvel essai.';
+ if(/^\+CMGS:\s*\d+(?:,[^\n]*)?\s+OK$/i.test(answer))return 'Envoi accepté par le modem. Livraison non confirmée.';
+ if(/^(OK|Sent|Success)$/i.test(answer))return 'Le routeur signale un succès. Livraison non confirmée.';
+ return 'Envoi non confirmé. Vérifie la réception avant tout nouvel essai.';
+}
+async function sendSMS(event){
+ if(!event.isTrusted||!composing||sending||submittedSMS||busy||deleting||panel.hidden||document.hidden)return;
+ const phone=numberForSMS(phoneField.value),text=draft.value;
+ if(!phone||!validText(text)||!confirm('Envoyer depuis la SIM du Cudy au '+phone+' ?\n\n'+text+'\n\nFacturation possible selon ton forfait.'))return;
+ sending=true;phoneField.disabled=draft.disabled=q('#back').disabled=q('#close').disabled=true;
+ statusLine.textContent='Envoi en cours…';updateDraft();
+ try{statusLine.textContent=await transmit(phone,text)}
+ catch{statusLine.textContent=submittedSMS?'Envoi incertain. Aucun renvoi automatique. Vérifie la réception.':'Aucun envoi. Formulaire SMS indisponible. Vérifie la connexion au Cudy.'}
+ finally{
+  sending=false;q('#back').disabled=q('#close').disabled=false;
+  phoneField.disabled=draft.disabled=submittedSMS;updateDraft();
+ }
+}
+q('#write').onclick=()=>compose(true);
+q('#back').onclick=()=>compose(false);
+q('#send').onclick=sendSMS;
+phoneField.oninput=draft.oninput=updateDraft;
+
 q('#open').onclick=()=>jump();q('#cancel').onclick=()=>jumping?cancelJump():open();
-q('#close').onclick=()=>{if(issued)return;stop();view('closed');resetList();q('textarea').value='';search.value=''};
+q('#close').onclick=()=>{if(issued||sending)return;stop();view('closed');if(composing)compose(false);resetList();q('textarea').value='';search.value=''};
 q('#bind').onclick=()=>{if(deleting)return;
  stop();settings(false);chosen=null;view('select');q('span').textContent='1/2 • Touche le champ de saisie de la commande AT.';
  window.addEventListener('click',capture,true);
