@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cudy SMS • LT400
 // @namespace    local.cudy.sms
-// @version      0.4.0
+// @version      0.4.1
 // @homepageURL  https://github.com/oreaweb/cudy-sms
 // @updateURL    https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
 // @downloadURL  https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
@@ -98,7 +98,7 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 <div class="setting"><strong>Connexion au Cudy</strong><p>Dans Cellulaire → Commande AT, désigne le champ puis le bouton bleu du routeur.</p><button id="bind">Associer</button></div>
 <details><summary>Lire par collage</summary><p>Exécute AT+CMGF=1 puis AT+CMGL="ALL" et colle la réponse.</p>
 <textarea rows="4" placeholder="Réponse +CMGL…" autocomplete="off" spellcheck="false"></textarea><button id="paste">Afficher</button></details>
-<small>Cudy SMS · v0.4.0 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
+<small>Cudy SMS · v0.4.1 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
 </div></main></section></aside>`;
 const q=s=>root.querySelector(s), panel=q('section'), info=q('#info'), list=q('#list'),auto=q('#auto'),search=q('[type=search]');
 const key='cudy.sms.binding.v2',cmd='AT+CMGL="ALL"',mode='AT+CMGF=1';
@@ -221,35 +221,81 @@ function safeRoute(p){
 function remember(){
  try{if(pair&&valid(...pair)&&safeRoute(location.pathname))localStorage.setItem(routeKey,location.pathname)}catch{}
 }
-function tabLink(pattern){
- return [...document.querySelectorAll('a,button,[role=tab],li,.nav-link')].find(e=>e.offsetWidth&&pattern.test((e.innerText||'').trim())&&(!e.href||e.origin===location.origin));
+function visibleTabs(){
+ const tabs=[];
+ for(const node of document.querySelectorAll('a,button,li,span,div,label,[role=tab],[data-toggle=tab]')){
+  if(!node.offsetWidth||node.children?.length>6||node.closest?.('footer,.navbar-fixed-bottom,[role=contentinfo]'))continue;
+  const text=fold((node.innerText||'').trim().replace(/\s+/g,' '));
+  if(!/^(statut|status|statistiques|statistics|parametres|settings|commandes? at|at commands?|apn|parametres de donnees|data settings)$/.test(text))continue;
+  const target=node.closest?.('a,button,[role=tab],[data-toggle=tab],[onclick]')||node;
+  if(target.disabled||target.matches?.('button[type=submit]'))continue;
+  const href=target.getAttribute?.('href')||'';
+  if(href&&!href.startsWith('#')&&!/^javascript:\s*(?:void\s*\(\s*0\s*\))?;?$/i.test(href)&&
+     !(target.origin===location.origin&&target.pathname===location.pathname))continue;
+  const rect=target.getBoundingClientRect();
+  if(rect.width&&rect.height&&getComputedStyle(target).visibility!=='hidden'){
+   tabs.push({target,text,y:rect.top+rect.height/2,priority:target.matches('a,button,[role=tab],[onclick],[data-toggle=tab]')?0:1});
+  }
+ }
+ return tabs.sort((a,b)=>a.priority-b.priority);
+}
+function pickTab(tabs,at){
+ const target=at?/^(commandes? at|at commands?)$/:/^(parametres|settings)$/;
+ const sibling=at?/^(apn|parametres de donnees|data settings)$/:/^(statut|status|statistiques|statistics)$/;
+ const choices=tabs.filter(t=>target.test(t.text)), peers=tabs.filter(t=>sibling.test(t.text));
+ const aligned=choices.find(t=>peers.some(p=>Math.abs(p.y-t.y)<26));
+ if(aligned)return aligned.target;
+ if(at)return choices[0]?.target;
+ // Avoid the global settings menu even when the cellular tabs wrap.
+ for(const t of choices){
+  const group=t.target.closest('ul,[role=tablist],.nav,.btn-group');
+  if(group&&peers.some(p=>group.contains(p.target)))return t.target;
+ }
+}
+let jumping=false;
+function cancelJump(){
+ jumping=false;stop();view('closed');
 }
 async function jump(resume=false){
  let dest;
  try{dest=localStorage.getItem(routeKey)}catch{}
  restore();
  if(pair&&valid(...pair)){remember();open();return}
- const at=/^(commande[s]? AT|AT commands?)$/i;
- if(!resume&&!tabLink(at)&&safeRoute(dest)&&dest!==location.pathname){
+ if(!resume&&safeRoute(dest)&&dest!==location.pathname&&!pickTab(visibleTabs(),true)){
   try{sessionStorage.setItem(pendingKey,String(Date.now()));location.assign(dest);return}catch{}
  }
+ if(!resume&&!dest&&!/Cellulaire|Cellular|Commande AT|AT Command/i.test(document.body.innerText)){open();return}
  const token=++epoch;
- let triedSettings=false, triedAT=false;
- for(let i=0;i<24;i++){
-  if(token!==epoch)return;
-  restore();
-  if(pair&&valid(...pair)){remember();break}
-  const link=tabLink(at);
-  if(link&&!triedAT){triedAT=true;link.click()}
-  else if(!link&&!triedSettings&&(resume||dest===location.pathname)&&/Cellulaire|Cellular/i.test(document.body.innerText)){
-   const settingsTab=tabLink(/^(Paramètres|Settings)$/i);
-   if(!settingsTab)break;
-   triedSettings=true;settingsTab.click();
-  }else if(!triedAT&&!triedSettings&&!resume)break;
-  if(triedAT&&i>=5&&!pair)break;
-  await sleep(180);
- }
- if(token===epoch)open();
+ jumping=true;view('select');
+ const hint=q('#hint span');
+ hint.textContent='Ouverture de la commande AT…';
+ let last=-10,stage='',attempts=0,visible=0;
+ try{
+  for(let i=0;i<60;i++){
+   if(token!==epoch)return;
+   restore();
+   if(pair&&valid(...pair)){remember();jumping=false;open();return}
+   const tabs=visibleTabs(),link=pickTab(tabs,true);
+   const fieldVisible=link&&[...document.querySelectorAll(fieldSel)].some(f=>f.offsetWidth&&!f.readOnly&&!f.disabled&&
+     /(?:^|\n)\s*(?:Commande|Command)\s*:?\s*(?:\n|$)/im.test(document.body.innerText));
+   if(fieldVisible){
+    if(++visible>=4){jumping=false;open();return}
+   }else{
+    visible=0;
+    const target=link||pickTab(tabs,false),next=link?'Commande AT':'Paramètres';
+    if(stage!==next){stage=next;attempts=0;last=-10}
+    hint.textContent=attempts>=2?'Touche « '+next+' » dans Cellulaire pour continuer.':'Ouverture de Cellulaire → '+next+'…';
+    if(target&&attempts<2&&i-last>=9){
+     attempts++;last=i;target.click();
+    }
+   }
+   await sleep(200);
+  }
+ }catch{if(token!==epoch)return}
+ if(token!==epoch)return;
+ hint.textContent='Ouvre Cellulaire → Paramètres → Commande AT, puis retouche SMS.';
+ await sleep(4000);
+ if(token===epoch)cancelJump();
 }
 function resumeJump(){
  try{
@@ -398,7 +444,7 @@ async function read(){
  catch(err){if(id===epoch){auto.checked=false;info.textContent=err.message}}
  finally{if(id===epoch){busy=false;q('#read').disabled=false}}
 }
-q('#open').onclick=()=>jump();q('#cancel').onclick=open;
+q('#open').onclick=()=>jump();q('#cancel').onclick=()=>jumping?cancelJump():open();
 q('#close').onclick=()=>{if(issued)return;stop();view('closed');resetList();q('textarea').value='';search.value=''};
 q('#bind').onclick=()=>{if(deleting)return;
  stop();settings(false);chosen=null;view('select');q('span').textContent='1/2 • Touche le champ de saisie de la commande AT.';
