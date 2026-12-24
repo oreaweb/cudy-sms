@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Cudy SMS • LT400
 // @namespace    local.cudy.sms
-// @version      0.4.1
+// @version      0.4.2
 // @homepageURL  https://github.com/oreaweb/cudy-sms
 // @updateURL    https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
 // @downloadURL  https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
@@ -93,12 +93,12 @@ header{gap:5px}h2{font-size:19px}#read{font-size:14px;padding:0 9px}article{padd
 <button id="undo" hidden>Annuler la suppression</button><div id="inbox"><div id="list"></div><div id="empty">${icon('mail')}<div id="msg">Appuie sur Actualiser pour lire les SMS de la mémoire active.</div></div></div>
 <div id="options" hidden>
 <div class="setting"><strong>Réglages de lecture</strong>
-<label><input type="checkbox" id="auto">Actualiser toutes les 60 s</label>
+<label><input type="checkbox" id="auto" checked>Actualiser toutes les 60 s</label>
 <small>Quand le panneau est ouvert et l’onglet visible. La lecture peut marquer les SMS comme lus. Seule la mémoire sélectionnée sur le modem est consultée.</small></div>
 <div class="setting"><strong>Connexion au Cudy</strong><p>Dans Cellulaire → Commande AT, désigne le champ puis le bouton bleu du routeur.</p><button id="bind">Associer</button></div>
 <details><summary>Lire par collage</summary><p>Exécute AT+CMGF=1 puis AT+CMGL="ALL" et colle la réponse.</p>
 <textarea rows="4" placeholder="Réponse +CMGL…" autocomplete="off" spellcheck="false"></textarea><button id="paste">Afficher</button></details>
-<small>Cudy SMS · v0.4.1 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
+<small>Cudy SMS · v0.4.2 · <a href="https://github.com/oreaweb/cudy-sms" target="_blank" rel="noopener noreferrer">GitHub</a></small>
 </div></main></section></aside>`;
 const q=s=>root.querySelector(s), panel=q('section'), info=q('#info'), list=q('#list'),auto=q('#auto'),search=q('[type=search]');
 const key='cudy.sms.binding.v2',cmd='AT+CMGL="ALL"',mode='AT+CMGF=1';
@@ -209,7 +209,23 @@ function restore(){
 function view(state){
  panel.hidden=state!=='panel';q('#open').hidden=state!=='closed';q('#hint').hidden=state!=='select';
 }
+let refreshTimer;
+function schedule(){
+ clearInterval(refreshTimer);
+ if(auto.checked&&!panel.hidden&&pair){
+  refreshTimer=setInterval(()=>{
+   if(auto.checked&&!document.hidden&&!panel.hidden&&!busy&&!deleting)read();
+  },60000);
+ }
+}
+auto.onchange=()=>{
+ schedule();
+ if(/^\d+ SMS reçu/.test(info.textContent)){
+  info.textContent=info.textContent.replace(/ · Auto 60 s$/,'')+(auto.checked?' · Auto 60 s':'');
+ }
+};
 function stop(){
+ clearInterval(refreshTimer);
  epoch++;busy=false;auto.checked=false;q('#read').disabled=false;
  window.removeEventListener('click',capture,true);
 }
@@ -304,8 +320,11 @@ function resumeJump(){
  }catch{}
 }
 function open(){
- stop();view('panel');restore();settings(!pair||!valid(...pair));
- info.textContent=pair&&valid(...pair)?'Prêt à lire les SMS.':'Dans Commande AT, ouvre les réglages et touche Associer.';
+ stop();view('panel');restore();auto.checked=true;
+ const connected=pair&&valid(...pair);
+ settings(!connected);
+ if(connected){schedule();read();return}
+ info.textContent='Dans Commande AT, ouvre les réglages et touche Associer.';
 }
 let chosen;
 function capture(e){
@@ -318,13 +337,13 @@ function capture(e){
  }
  const b=e.target.closest(buttonSel);
  if(!b)return;
- stop();view('panel');
+ stop();view('panel');auto.checked=true;
  if(!valid(chosen,b)||!confirm('Utiliser le bouton « '+label(b)+' » pour exécuter AT+CMGF=1 puis AT+CMGL="ALL" ?')){
   info.textContent='Association annulée. Vérifie que tu es dans Commande AT.';return;
  }
  pair=[chosen,b];remember();
  try{localStorage.setItem(key,JSON.stringify([path(chosen),path(b),label(b)]))}catch{}
- read();
+ schedule();read();
 }
 function outputs(f){
  const out=new Map();
@@ -441,7 +460,7 @@ async function read(){
   const result=await run(cmd,id);
   if(id===epoch){remember();show(result,true)}
  }
- catch(err){if(id===epoch){auto.checked=false;info.textContent=err.message}}
+ catch(err){if(id===epoch){auto.checked=false;clearInterval(refreshTimer);info.textContent=err.message}}
  finally{if(id===epoch){busy=false;q('#read').disabled=false}}
 }
 q('#open').onclick=()=>jump();q('#cancel').onclick=()=>jumping?cancelJump():open();
@@ -457,5 +476,5 @@ panel.onkeydown=e=>{if(e.key==='Escape')q('#close').click()};
 search.oninput=filter;
 q('#paste').onclick=()=>{if(deleting)return;stop();resetList();show(q('textarea').value)};
 resumeJump();
-setInterval(()=>{if(auto.checked&&!document.hidden&&!panel.hidden)read()},60000);
+
 })();
