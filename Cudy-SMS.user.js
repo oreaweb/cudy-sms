@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Cudy SMS • LT400
 // @namespace    local.cudy.sms
-// @version      0.2.2
+// @version      0.2.3
 // @homepageURL  https://github.com/oreaweb/cudy-sms
-// @updateURL    none
-// @downloadURL  none
+// @updateURL    https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
+// @downloadURL  https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js
 // @description  Lecture locale des SMS depuis l’onglet Commande AT du LT400.
 // @match        http://192.168.10.1/*
 // @match        https://192.168.10.1/*
@@ -43,7 +43,7 @@ textarea,input[type=search]{width:100%}article{padding:12px 0;border-top:1px sol
 <details><summary>Lire par collage</summary>Exécute AT+CMGF=1 puis AT+CMGL="ALL" et colle la réponse ici.
 <textarea rows="4" placeholder="Réponse +CMGL…" autocomplete="off" spellcheck="false"></textarea><button id="paste">Afficher</button></details>
 <p><input type="search" autocomplete="off" placeholder="Chercher un numéro ou un mot"></p>
-<div id="list"></div><p><small>v0.2.2 · <a href="https://github.com/oreaweb/cudy-sms/blob/main/Cudy-SMS.user.js?plain=1" target="_blank" rel="noopener noreferrer">Voir la dernière version sur GitHub</a></small></p></section></aside>`;
+<div id="list"></div><p><small>v0.2.3 · <a href="https://raw.githubusercontent.com/oreaweb/cudy-sms/main/Cudy-SMS.user.js" target="_blank" rel="noopener noreferrer">Voir la dernière version sur GitHub</a></small></p></section></aside>`;
 const q=s=>root.querySelector(s), panel=q('section'), info=q('#info'), list=q('#list'),auto=q('#auto'),search=q('[type=search]');
 const key='cudy.sms.binding.v2',cmd='AT+CMGL="ALL"',mode='AT+CMGF=1';
 let pair, busy=false,epoch=0;
